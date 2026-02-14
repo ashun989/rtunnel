@@ -23,6 +23,8 @@ type cliOptions struct {
 	keyFile  string
 	secure   bool
 	debug    bool
+	proxy    string
+	socks5   string
 	args     []string
 }
 
@@ -60,6 +62,8 @@ func parseFlags() cliOptions {
 	flag.StringVar(&opts.keyFile, "key", "", "TLS private key file (server mode)")
 	flag.BoolVar(&opts.secure, "secure", false, "Enable secure mode (server: TLS, client: verify certificates)")
 	flag.BoolVar(&opts.debug, "debug", false, "Enable debug logging")
+	flag.StringVar(&opts.proxy, "proxy", "", "Proxy URL for client->server ws/wss (socks5://, http://, https://)")
+	flag.StringVar(&opts.socks5, "socks5", "", "Deprecated: use --proxy socks5://host:port")
 	flag.BoolVar(&opts.secure, "s", false, "Short for --secure")
 	flag.BoolVar(&opts.debug, "d", false, "Short for --debug")
 
@@ -76,6 +80,9 @@ func parseFlags() cliOptions {
 		fmt.Fprintf(os.Stderr, "  Server (HTTPS):  rtunnel localhost:22 0.0.0.0:8443 --cert server.crt --key server.key\n")
 		fmt.Fprintf(os.Stderr, "  Client (WS):     rtunnel ws://localhost:8080 127.0.0.1:2222\n")
 		fmt.Fprintf(os.Stderr, "  Client (WSS):    rtunnel wss://localhost:8443 127.0.0.1:2222 --secure\n")
+		fmt.Fprintf(os.Stderr, "  Client (SOCKS5): rtunnel --proxy socks5://127.0.0.1:1080 ws://localhost:8080 127.0.0.1:2222\n")
+		fmt.Fprintf(os.Stderr, "  Client (HTTP):   rtunnel --proxy http://proxy.corp:3128 wss://localhost:8443 127.0.0.1:2222 --secure\n")
+		fmt.Fprintf(os.Stderr, "  Client (ENV):    ALL_PROXY=socks5://127.0.0.1:1080 rtunnel ws://localhost:8080 127.0.0.1:2222\n")
 		fmt.Fprintf(os.Stderr, "  Client (stdio):  rtunnel ws://localhost:8080 stdio://127.0.0.1:22\n")
 		fmt.Fprintf(os.Stderr, "  SSH ProxyCommand: ssh -o ProxyCommand='rtunnel ws://server:8080 stdio://%%h:%%p' user@host\n")
 	}
@@ -96,7 +103,14 @@ func runClient(ctx context.Context, opts cliOptions) error {
 
 	if isStdio {
 		// stdio 模式：直接使用 stdin/stdout
-		client := tunnel.NewClient(remoteURL, "", !opts.secure)
+		proxyURL, err := resolveProxyOption(opts)
+		if err != nil {
+			return err
+		}
+		client, err := tunnel.NewClient(remoteURL, "", !opts.secure, proxyURL)
+		if err != nil {
+			return err
+		}
 
 		fmt.Fprintf(os.Stderr, "Starting client (stdio mode)...\n")
 		fmt.Fprintf(os.Stderr, "Remote URL: %s\n", remoteURL)
@@ -135,7 +149,14 @@ func runClient(ctx context.Context, opts cliOptions) error {
 		return fmt.Errorf("invalid local address: %w", err)
 	}
 
-	client := tunnel.NewClient(remoteURL, localAddr, !opts.secure)
+	proxyURL, err := resolveProxyOption(opts)
+	if err != nil {
+		return err
+	}
+	client, err := tunnel.NewClient(remoteURL, localAddr, !opts.secure, proxyURL)
+	if err != nil {
+		return err
+	}
 
 	fmt.Printf("Starting client...\n")
 	fmt.Printf("Remote URL: %s\n", remoteURL)
@@ -244,11 +265,30 @@ func needsValue(tok string) bool {
 			name = name[:idx]
 		}
 		switch name {
-		case "cert", "key":
+		case "cert", "key", "proxy", "socks5":
 			return true
 		}
 	}
 	return false
+}
+
+func resolveProxyOption(opts cliOptions) (string, error) {
+	proxyURL := strings.TrimSpace(opts.proxy)
+	legacySocks5 := strings.TrimSpace(opts.socks5)
+	if proxyURL != "" && legacySocks5 != "" {
+		return "", errors.New("use either --proxy or --socks5, not both")
+	}
+	if proxyURL != "" {
+		return proxyURL, nil
+	}
+	if legacySocks5 == "" {
+		return "", nil
+	}
+	fmt.Fprintf(os.Stderr, "Warning: --socks5 is deprecated, use --proxy socks5://... instead\n")
+	if strings.Contains(legacySocks5, "://") {
+		return legacySocks5, nil
+	}
+	return "socks5://" + legacySocks5, nil
 }
 
 func isRemoteEndpoint(value string) bool {

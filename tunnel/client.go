@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ type Client struct {
 	remoteURL  string
 	listenAddr string
 	insecure   bool
+	proxyMode  string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -42,13 +44,23 @@ type Client struct {
 	log *slog.Logger
 }
 
-func NewClient(remoteURL, listenAddr string, insecure bool) *Client {
+func NewClient(remoteURL, listenAddr string, insecure bool, proxyRaw string) (*Client, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
+	parsedRemote, err := url.Parse(remoteURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse remote url: %w", err)
+	}
+	netDialContext, proxyMode, err := buildDialContext(parsedRemote, proxyRaw)
+	if err != nil {
+		return nil, err
+	}
+
 	dialer := &websocket.Dialer{
-		Proxy:             http.ProxyFromEnvironment,
+		Proxy:             nil,
 		HandshakeTimeout:  15 * time.Second,
 		EnableCompression: false,
+		NetDialContext:    netDialContext,
 	}
 	if insecure {
 		dialer.TLSClientConfig = &tls.Config{
@@ -60,12 +72,13 @@ func NewClient(remoteURL, listenAddr string, insecure bool) *Client {
 		remoteURL:  remoteURL,
 		listenAddr: listenAddr,
 		insecure:   insecure,
+		proxyMode:  proxyMode,
 		ctx:        ctx,
 		cancel:     cancel,
 		dialer:     dialer,
 		sessions:   make(map[string]*protocol.Session),
 		log:        logging.Logger().With("component", "client"),
-	}
+	}, nil
 }
 
 func (c *Client) Start() error {
@@ -84,6 +97,7 @@ func (c *Client) Start() error {
 		"local_addr", listener.Addr().String(),
 		"remote_url", c.remoteURL,
 		"insecure", c.insecure,
+		"proxy_mode", c.proxyMode,
 	)
 
 	for {
@@ -119,6 +133,7 @@ func (c *Client) StartStdio() error {
 	c.log.Info("client started (stdio mode)",
 		"remote_url", c.remoteURL,
 		"insecure", c.insecure,
+		"proxy_mode", c.proxyMode,
 	)
 
 	conn := NewStdioConn()

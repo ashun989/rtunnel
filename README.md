@@ -19,6 +19,10 @@
 - 会话管理：为每个本地 TCP 连接分配会话 ID，支持多连接并发。
 - 调试日志控制：仅在 `--debug`/`-d` 开启时打印高频日志与错误；正常关闭（例如 `use of closed network connection`）在非调试模式下不提示。
 - 选项可在参数任意位置使用：`-d`/`--debug` 与其他选项可出现在参数列表的开头、中间或结尾。
+- 客户端代理支持：
+  - 显式代理参数：`--proxy socks5://...`、`--proxy http://...`、`--proxy https://...`
+  - 未指定 `--proxy` 时自动读取环境变量：`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 与 `NO_PROXY`
+  - 代理仅作用于客户端到 rtunnel server 的 WS/WSS 连接。
 
 ## 用法
 - 服务端：
@@ -40,6 +44,12 @@
 - `--cert <file>`：服务端证书文件路径。
 - `--key <file>`：服务端私钥文件路径。
 - `--debug`, `-d`：开启调试日志，仅在该选项启用时打印高频日志与错误。
+- `--proxy <url>`：客户端连接 rtunnel server 时使用代理。支持：
+  - `socks5://127.0.0.1:1080`
+  - `socks5://user:pass@127.0.0.1:1080`
+  - `http://proxy.corp:3128`
+  - `https://proxy.corp:3129`
+- `--socks5 <addr>`：已废弃，等价于 `--proxy socks5://<addr>`。
 - `--help`：显示帮助信息。
 
 ## 地址格式
@@ -63,6 +73,14 @@
 - 服务端（HTTPS）：`rtunnel 22 8443 --cert server.crt --key server.key`
 - 客户端（WS）：`rtunnel ws://localhost:8080 2222`
 - 客户端（WSS）：`rtunnel wss://localhost:8443 2222`
+- SOCKS5（通过 jumpuser 动态转发）：
+  - `ssh -N jumpuser`
+  - `rtunnel --proxy socks5://127.0.0.1:1080 ws://WS_SERVER:8080 2222`
+- HTTP 代理：
+  - `rtunnel --proxy http://proxy.corp:3128 wss://WS_SERVER:8443 2222 --secure`
+- 环境变量代理：
+  - `export ALL_PROXY=socks5://127.0.0.1:1080`
+  - `rtunnel ws://WS_SERVER:8080 2222`
 
 ## Credit
 https://github.com/zanjie1999/tcp-over-websocket 
